@@ -8,15 +8,13 @@ Sequences of trades that have equal symbol, timestamp, and tick rule are aggrega
 
 As well, the number of messages can be reduced by 30-50%
 
-By filtering aggregated messages, for example only emitting an aggregated trade separately when its volume is greater than or equal to `SIGNIFICANT_TRADE_FILTER`, the number of messages can be reduced more.
+By filtering aggregated messages, for example only emitting a significant trade when its volume is greater than or equal to `SIGNIFICANT_TRADE_FILTER`, the number of messages can be reduced more.
 
 Example
 -------
 The following are two sequential aggregated trades by timestamp, nanoseconds, and tick rule.
 
 As it was aggregated from 4 raw trades, the second trade has ticks 4.
-
-The examples show selected payload fields grouped in arrays. With `-publisher=stdout`, each line contains one JSON object with `stream` and `payload` fields.
 
 ```json
 [
@@ -64,7 +62,7 @@ Information related to the first trade is aggregated with the second.
 ]
 ```
 
-When a minute window closes, any remaining trades below the threshold are combined into a context tick with `volume`, `notional`, `tickRule`, and `ticks` set to `null`.
+If no significant trade occurs in a minute window, a context tick is emitted with `volume`, `notional`, `tickRule`, and `ticks` set to `null`.
 
 Settings
 --------
