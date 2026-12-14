@@ -9,6 +9,9 @@ import (
 	quanttick "github.com/globophobe/go-quant-tick/quanttick"
 )
 
+// ParseTradeMessage returns a publicTrade snapshot in feed order after
+// checking the topic and each trade's symbol. Overlapping snapshots can
+// repeat IDs here. [Bybit.Trades] handles replay across messages.
 func (b *Bybit) ParseTradeMessage(data []byte, receivedAt time.Time) ([]quanttick.TradeEvent, error) {
 	var envelope bybitEnvelope
 	if err := json.Unmarshal(data, &envelope); err != nil {

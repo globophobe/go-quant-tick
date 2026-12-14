@@ -10,6 +10,9 @@ import (
 	quanttick "github.com/globophobe/go-quant-tick/quanttick"
 )
 
+// ParseTradeMessage decodes the complete trades frame in feed order, including
+// fills repeated from an earlier snapshot. [Hyperliquid.Trades] tracks recent
+// IDs across frames and reconnects.
 func (h *Hyperliquid) ParseTradeMessage(data []byte, receivedAt time.Time) ([]quanttick.TradeEvent, error) {
 	var envelope hyperliquidEnvelope
 	if err := json.Unmarshal(data, &envelope); err != nil {

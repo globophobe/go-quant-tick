@@ -6,15 +6,24 @@ import (
 	"time"
 )
 
+// WebSocketDataStore writes minute buckets to quant_tick_websocket_data.
+// The caller owns the database connection and must serialize writes to the
+// same bucket across buffers.
 type WebSocketDataStore struct {
 	db *sql.DB
 }
 
+// WebSocketDataBufferConfig selects the quote volume threshold for each
+// [ExchangeSymbolKey]. The buffer checks that the selected value is a
+// non-negative int64 when a trade is published.
 type WebSocketDataBufferConfig struct {
 	DefaultSignificantTradeFilter Decimal
 	SignificantThresholds         map[string]Decimal
 }
 
+// WebSocketDataBuffer collects trades until an explicit flush. Publishing can
+// continue during a flush. If the write fails, the buffer merges the pending
+// batch back with any arrivals so a later flush can retry it.
 type WebSocketDataBuffer struct {
 	mu      sync.Mutex
 	flushMu sync.Mutex
@@ -23,6 +32,8 @@ type WebSocketDataBuffer struct {
 	config  WebSocketDataBufferConfig
 }
 
+// WebSocketDataBucket holds one UTC minute for an exchange, API symbol and
+// filter threshold. The store derives FilteredTrades when writing the bucket.
 type WebSocketDataBucket struct {
 	Exchange               string
 	APISymbol              string
@@ -66,6 +77,9 @@ func (b *WebSocketDataBuffer) RawPublisher() Publisher[TradeEvent] {
 	return websocketDataTradePublisher{stream: RawTrades, buffer: b}
 }
 
+// AggregatedPublisher accepts individual source events for aggregation at
+// flush time. Pass it directly to [NewTradePipeline] so the store can match
+// every incoming event against IDs in an earlier write.
 func (b *WebSocketDataBuffer) AggregatedPublisher() Publisher[TradeEvent] {
 	return websocketDataTradePublisher{stream: AggregatedTrades, buffer: b}
 }

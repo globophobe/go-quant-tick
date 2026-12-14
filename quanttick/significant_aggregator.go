@@ -5,6 +5,11 @@ import (
 	"time"
 )
 
+// SignificantTrade summarizes a segment of aggregated trades. High, Low and
+// the Total fields cover the entire segment, including the group that met
+// the volume threshold. Volume, Notional, TickRule and Ticks describe only
+// that group. A context tick has no such group and encodes all four as null.
+// Its UID, price and timestamp come from the last group in the segment.
 type SignificantTrade struct {
 	Exchange               string    `json:"exchange"`
 	UID                    string    `json:"uid"`
@@ -33,6 +38,9 @@ func (t SignificantTrade) ExchangeSymbol() (string, string) {
 	return t.Exchange, t.Symbol
 }
 
+// SignificantTradeAggregator tracks a separate window per exchange and symbol.
+// Each group whose own quote volume reaches the threshold ends a segment.
+// A window change or Flush emits any remaining groups as one context tick.
 type SignificantTradeAggregator struct {
 	threshold      Decimal
 	thresholds     map[string]Decimal
@@ -50,6 +58,9 @@ func NewSignificantTradeAggregator(threshold Decimal, windowDuration time.Durati
 	return NewSignificantTradeAggregatorWithThresholds(threshold, nil, windowDuration)
 }
 
+// NewSignificantTradeAggregatorWithThresholds copies overrides keyed by
+// [ExchangeSymbolKey]. A positive window starts at the beginning of the first
+// trade's minute. A non-positive duration disables time-based rollover.
 func NewSignificantTradeAggregatorWithThresholds(
 	threshold Decimal,
 	thresholds map[string]Decimal,
@@ -64,6 +75,9 @@ func NewSignificantTradeAggregatorWithThresholds(
 	}
 }
 
+// Add consumes an aggregated trade. A trade before the current window is
+// emitted separately with IsLate set and leaves the open segment unchanged.
+// A trade in a new window can emit both the previous context and a new trade.
 func (a *SignificantTradeAggregator) Add(trade TradeEvent) ([]SignificantTrade, error) {
 	key := tradeKey(trade)
 	if _, ok := a.trades[key]; !ok {

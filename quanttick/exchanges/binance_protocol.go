@@ -11,6 +11,10 @@ import (
 	quanttick "github.com/globophobe/go-quant-tick/quanttick"
 )
 
+// ParseTradeMessage tracks the highest trade ID per symbol for sequence
+// checks. It returns false for unrelated messages and can return repeated
+// trades. A Futures event uses the aggregate ID as UID and the inclusive
+// range of underlying trade IDs for Ticks.
 func (b *Binance) ParseTradeMessage(data []byte, receivedAt time.Time) (quanttick.TradeEvent, bool, error) {
 	parsed, ok, err := b.parseTradeMessage(data, receivedAt, b.lastIDs)
 	return parsed.event, ok, err

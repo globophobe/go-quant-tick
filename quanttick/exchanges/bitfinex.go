@@ -204,6 +204,9 @@ func (b *Bitfinex) subscriptionsReady() bool {
 	return true
 }
 
+// ParseTradeMessage needs the subscription acknowledgement to map channel
+// IDs to symbols. One message can release several pending trades in execution
+// order once their final updates arrive.
 func (b *Bitfinex) ParseTradeMessage(data []byte, receivedAt time.Time) ([]quanttick.TradeEvent, error) {
 	data = bytes.TrimSpace(data)
 	if len(data) == 0 {

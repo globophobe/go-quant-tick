@@ -23,6 +23,9 @@ const (
 
 var _ quanttick.Exchange = (*Phoenix)(nil)
 
+// Phoenix streams perpetual fills. The venue supplies no unique fill ID.
+// Generated UIDs distinguish identical fills within a stream, but their
+// occurrence numbers cannot establish continuity across sessions.
 type Phoenix struct {
 	Symbols             []string
 	URL                 string
