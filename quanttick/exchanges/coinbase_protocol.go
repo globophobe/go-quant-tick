@@ -15,6 +15,10 @@ type coinbaseParsedTrade struct {
 	tradeID int64
 }
 
+// ParseTradeMessage accepts match and last_match, records recent IDs and
+// tracks the highest ID per product. Control messages and recent duplicates
+// return false. Coinbase reports the maker's side, so TickRule uses the
+// opposite side.
 func (c *Coinbase) ParseTradeMessage(data []byte, receivedAt time.Time) (quanttick.TradeEvent, bool, error) {
 	handled, err := c.parseControlMessage(data)
 	if err != nil || handled {

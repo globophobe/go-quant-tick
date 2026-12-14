@@ -1,3 +1,7 @@
+// Package exchanges provides WebSocket trade adapters. Use each adapter's
+// Trades method for a live stream with reconnect recovery. For manual decoding,
+// use a separate adapter instance and feed messages in wire order. Some
+// parsers update subscription state and trade cursors as they decode.
 package exchanges
 
 import (

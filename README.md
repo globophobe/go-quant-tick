@@ -8,7 +8,7 @@ Sequences of trades that have equal symbol, timestamp, and tick rule are aggrega
 
 As well, the number of messages can be reduced by 30-50%
 
-By filtering aggregated messages, for example only emitting a message when an aggregated trade is greater than or equal to a `SIGNIFICANT_TRADE_FILTER`, the number of messages can be reduced more.
+By filtering aggregated messages, for example only emitting a significant trade when its volume is greater than or equal to `SIGNIFICANT_TRADE_FILTER`, the number of messages can be reduced more.
 
 Example
 -------
@@ -19,7 +19,7 @@ As it was aggregated from 4 raw trades, the second trade has ticks 4.
 ```json
 [
     {
-        "timestamp": 1620000915.31424,
+        "timestamp": "2021-05-03T00:15:15.31424Z",
         "price": "57064.01",
         "volume": "566.6479018604",
         "notional": "0.00993004",
@@ -27,7 +27,7 @@ As it was aggregated from 4 raw trades, the second trade has ticks 4.
         "ticks": 1
     },
     {
-        "timestamp": 1620000915.885381,
+        "timestamp": "2021-05-03T00:15:15.885381Z",
         "price": "57071.2",
         "volume": "9376.6869202914",
         "notional": "0.16429813",
@@ -44,7 +44,7 @@ Information related to the first trade is aggregated with the second.
 ```json
 [
     {
-        "timestamp": 1620000915.885381,
+        "timestamp": "2021-05-03T00:15:15.885381Z",
         "price": "57071.2",
         "volume": "9376.6869202914",
         "notional": "0.16429813",
@@ -62,7 +62,7 @@ Information related to the first trade is aggregated with the second.
 ]
 ```
 
-If no significant trade occurs in a minute window, a context tick is emitted with `volume`, `notional`, `tickRule`, and `ticks` omitted.
+If no significant trade occurs in a minute window, a context tick is emitted with `volume`, `notional`, `tickRule`, and `ticks` set to `null`.
 
 Settings
 --------
@@ -70,7 +70,7 @@ Settings
 For local JSON-lines output:
 
 ```shell
-go run ./cmd/quanttick -publisher=stdout
+COINBASE_SYMBOLS=BTC-USD go run ./cmd/quanttick -publisher=stdout
 ```
 
 Environment variables:

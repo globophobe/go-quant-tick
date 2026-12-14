@@ -10,15 +10,13 @@ import (
 )
 
 func (p websocketDataTradePublisher) Publish(ctx context.Context, trade TradeEvent) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	default:
-	}
-	return p.buffer.addTrade(p.stream, trade)
+	return p.buffer.publish(ctx, trade, p.stream == RawTrades, p.stream == AggregatedTrades)
 }
 
-func (b *WebSocketDataBuffer) addTrade(stream Stream, trade TradeEvent) error {
+func (b *WebSocketDataBuffer) publish(ctx context.Context, trade TradeEvent, raw, aggregated bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	filter, err := b.significantTradeFilter(trade.Exchange, trade.Symbol)
 	if err != nil {
 		return err
@@ -28,25 +26,23 @@ func (b *WebSocketDataBuffer) addTrade(stream Stream, trade TradeEvent) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	bucket := b.bucket(key)
-	switch stream {
-	case RawTrades:
+	if raw {
 		bucket.RawTrades, bucket.rawTradeUIDs = insertWebSocketDataTrade(
 			bucket.Exchange,
-			stream,
+			RawTrades,
 			bucket.RawTrades,
 			bucket.rawTradeUIDs,
 			trade,
 		)
-	case AggregatedTrades:
+	}
+	if aggregated {
 		bucket.AggregatedTrades, bucket.aggregatedTradeUIDs = insertWebSocketDataTrade(
 			bucket.Exchange,
-			stream,
+			AggregatedTrades,
 			bucket.AggregatedTrades,
 			bucket.aggregatedTradeUIDs,
 			trade,
 		)
-	default:
-		return fmt.Errorf("unsupported websocket data stream: %s", stream)
 	}
 	b.buckets[key] = bucket
 	return nil
@@ -65,6 +61,9 @@ func (b *WebSocketDataBuffer) bucket(key websocketDataBucketKey) WebSocketDataBu
 	}
 }
 
+// FlushBefore writes buckets for one exchange and symbol strictly before the
+// UTC minute containing timestamp. It returns the number of buckets written.
+// A late trade can extend a previously flushed minute.
 func (b *WebSocketDataBuffer) FlushBefore(ctx context.Context, exchange string, symbol string, timestamp time.Time) (int, error) {
 	boundary := timestamp.UTC().Truncate(time.Minute)
 	return b.flush(ctx, func(key websocketDataBucketKey) bool {
@@ -72,6 +71,8 @@ func (b *WebSocketDataBuffer) FlushBefore(ctx context.Context, exchange string, 
 	})
 }
 
+// Flush writes all pending buckets, including the open minute, and returns
+// the number written. Stop publishing first for a complete shutdown flush.
 func (b *WebSocketDataBuffer) Flush(ctx context.Context) (int, error) {
 	return b.flush(ctx, func(websocketDataBucketKey) bool { return true })
 }

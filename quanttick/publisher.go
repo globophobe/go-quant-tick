@@ -28,6 +28,9 @@ type JSONLine[T any] struct {
 	Payload T      `json:"payload"`
 }
 
+// NewJSONLinesPublisher writes one [JSONLine] per payload. An empty stream
+// name writes the payload directly. Pass the same mutex to publishers that
+// share a writer, or nil for a publisher with its own lock.
 func NewJSONLinesPublisher[T any](writer io.Writer, stream string, mu *sync.Mutex) *JSONLinesPublisher[T] {
 	if mu == nil {
 		mu = &sync.Mutex{}

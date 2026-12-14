@@ -11,6 +11,10 @@ import (
 
 const websocketDataRetention = time.Hour
 
+// UpsertBuckets merges incoming trades with each saved minute by event ID
+// before grouping and filtering. A nonempty batch also deletes rows older
+// than the current UTC minute minus one hour, even for other symbols.
+// The writes and retention cleanup commit in one transaction.
 func (s *WebSocketDataStore) UpsertBuckets(ctx context.Context, buckets []WebSocketDataBucket) error {
 	if len(buckets) == 0 {
 		return nil

@@ -48,24 +48,32 @@ func aggregateTradeEvents(trades []TradeEvent) ([]TradeEvent, error) {
 	}
 
 	aggregatedTrades := make([]TradeEvent, 0, len(trades))
-	start := 0
-	for index := 1; index < len(trades); index++ {
-		if sameSample(trades[start], trades[index]) {
-			continue
+	for len(trades) > 0 {
+		end := 1
+		for end < len(trades) && sameSample(trades[0], trades[end]) {
+			end++
 		}
-		aggregated, err := aggregateTrades(trades[start:index])
+		group := trades[:end]
+		aggregated, err := aggregateTrades(group)
 		if err != nil {
 			return nil, err
 		}
+		// A late fill may extend a group formed by an earlier flush. Retain
+		// every member ID across successive merges, including opaque IDs.
+		if len(group) > 1 {
+			ids := make([]string, 0, len(group)-1+len(group[0].AdditionalUIDs))
+			ids = append(ids, group[0].AdditionalUIDs...)
+			for _, trade := range group[1:] {
+				if trade.UID != "" {
+					ids = append(ids, trade.UID)
+				}
+				ids = append(ids, trade.AdditionalUIDs...)
+			}
+			aggregated.AdditionalUIDs = ids
+		}
 		aggregatedTrades = append(aggregatedTrades, aggregated)
-		start = index
+		trades = trades[end:]
 	}
-
-	aggregated, err := aggregateTrades(trades[start:])
-	if err != nil {
-		return nil, err
-	}
-	aggregatedTrades = append(aggregatedTrades, aggregated)
 	return aggregatedTrades, nil
 }
 
@@ -230,12 +238,15 @@ func canonicalWebSocketDataTrades(exchange string, stream Stream, trades []Trade
 	for _, trade := range trades {
 		if trade.UID != "" {
 			if index, ok := seen[trade.UID]; ok {
-				if stream == AggregatedTrades && trade.Ticks > canonical[index].Ticks {
+				if stream == AggregatedTrades && len(canonical[index].AdditionalUIDs) == 0 && trade.Ticks > canonical[index].Ticks {
 					canonical[index] = trade
 				}
 				continue
 			}
 			seen[trade.UID] = len(canonical)
+		}
+		for _, uid := range trade.AdditionalUIDs {
+			seen[uid] = len(canonical)
 		}
 		canonical = append(canonical, trade)
 	}

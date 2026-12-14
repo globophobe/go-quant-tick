@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -39,6 +40,51 @@ func receiveBucketFlush(t *testing.T, calls <-chan bucketFlushRequest) bucketFlu
 
 func noBucketFlushRetryDelay(int) time.Duration {
 	return 0
+}
+
+func TestBucketFlushWorkerClosesIdleMinuteAndRetriesOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now().UTC()
+		end := start.Add(time.Minute)
+		calls := make(chan bucketFlushRequest, 8)
+		failed := false
+		flusher := &testBucketFlushBeforeer{
+			calls: calls,
+			flush: func(_ context.Context, request bucketFlushRequest) (int, error) {
+				if request.timestamp.Equal(end) && !failed {
+					failed = true
+					return 0, errors.New("temporary write failure")
+				}
+				return 1, nil
+			},
+		}
+		worker := newBucketFlushWorkerWithRetry(t.Context(), flusher, time.Second, nil, func(int) time.Duration {
+			return 2 * time.Second
+		})
+		defer worker.Close()
+		worker.Request("hyperliquid", "ETH", start)
+		receiveBucketFlush(t, calls)
+		time.Sleep(time.Minute - time.Millisecond)
+		synctest.Wait()
+		if len(calls) != 0 {
+			t.Fatal("flushed the open minute")
+		}
+		time.Sleep(time.Millisecond + minuteFlushGrace)
+		for attempt := range 2 {
+			if attempt > 0 {
+				time.Sleep(2 * time.Second)
+			}
+			call := receiveBucketFlush(t, calls)
+			if call.symbol != "ETH" || !call.timestamp.Equal(end) {
+				t.Fatalf("unexpected idle flush: %+v", call)
+			}
+		}
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		if len(calls) != 0 {
+			t.Fatal("kept flushing an idle symbol after success")
+		}
+	})
 }
 
 func TestBucketFlushWorkerCoalescesLatestPendingWatermark(t *testing.T) {

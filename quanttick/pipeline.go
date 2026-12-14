@@ -33,6 +33,7 @@ type TradePipeline struct {
 	AggregatedPublisher  Publisher[TradeEvent]
 	SignificantPublisher Publisher[SignificantTrade]
 
+	databaseBuffer        *WebSocketDataBuffer
 	tradeAggregator       *TradeAggregator
 	significantAggregator *SignificantTradeAggregator
 }
@@ -46,6 +47,10 @@ type TradePipelineConfig struct {
 	WindowDuration        time.Duration
 }
 
+// NewTradePipeline builds the streams with configured publishers. For database
+// collection, use the same [WebSocketDataBuffer] for the aggregate and optional
+// raw publishers and leave SignificantPublisher nil. The buffer's thresholds
+// then govern filtering when the minute is written.
 func NewTradePipeline(config TradePipelineConfig) *TradePipeline {
 	pipeline := &TradePipeline{
 		RawPublisher:         config.RawPublisher,
@@ -53,6 +58,14 @@ func NewTradePipeline(config TradePipelineConfig) *TradePipeline {
 		SignificantPublisher: config.SignificantPublisher,
 	}
 
+	// The database aggregates after merging with the saved minute. Sending
+	// an already grouped trade here would hide replays of part of that group.
+	if db, ok := config.AggregatedPublisher.(websocketDataTradePublisher); ok &&
+		config.SignificantPublisher == nil &&
+		(config.RawPublisher == nil || config.RawPublisher == db.buffer.RawPublisher()) {
+		pipeline.databaseBuffer = db.buffer
+		return pipeline
+	}
 	if config.AggregatedPublisher != nil || config.SignificantPublisher != nil {
 		pipeline.tradeAggregator = NewTradeAggregator()
 	}
@@ -68,6 +81,9 @@ func NewTradePipeline(config TradePipelineConfig) *TradePipeline {
 }
 
 func (p *TradePipeline) Handle(ctx context.Context, trade TradeEvent) error {
+	if p.databaseBuffer != nil {
+		return p.databaseBuffer.publish(ctx, trade, p.RawPublisher != nil, true)
+	}
 	if p.RawPublisher != nil {
 		if err := p.RawPublisher.Publish(ctx, trade); err != nil {
 			return fmt.Errorf("publish raw trade: %w", err)
@@ -105,6 +121,8 @@ func (p *TradePipeline) Handle(ctx context.Context, trade TradeEvent) error {
 	return nil
 }
 
+// Flush publishes all pending groups and then any remaining context ticks.
+// Call [WebSocketDataBuffer.Flush] separately to persist buffered minutes.
 func (p *TradePipeline) Flush(ctx context.Context) error {
 	if err := p.flushAggregatedTrades(ctx); err != nil {
 		return err
@@ -112,6 +130,9 @@ func (p *TradePipeline) Flush(ctx context.Context) error {
 	return p.flushSignificantTrades(ctx)
 }
 
+// FlushBefore flushes pending groups and segments for one market and symbol
+// if their last trade predates the UTC minute containing timestamp. It does
+// not write database buckets.
 func (p *TradePipeline) FlushBefore(ctx context.Context, exchange string, symbol string, timestamp time.Time) error {
 	boundary := timestamp.UTC().Truncate(time.Minute)
 	key := ExchangeSymbolKey(exchange, symbol)
@@ -234,6 +255,13 @@ func ValidateStreams(streams []Stream) error {
 	return nil
 }
 
+// RunExchanges reads clients concurrently and calls both handlers serially.
+// Adapter errors go to errorHandler if supplied. A trade handler error stops
+// processing immediately.
+//
+// Canceling ctx stops the adapters and drains queued trades. The trade handler
+// runs without the caller's cancellation or deadline, so bound any blocking
+// work there. Cancellation returns nil and timeout returns [context.DeadlineExceeded].
 func RunExchanges(ctx context.Context, clients []Exchange, handler TradeHandler, errorHandler ErrorHandler) error {
 	adapterCtx, cancelAdapters := context.WithCancel(ctx)
 	defer cancelAdapters()

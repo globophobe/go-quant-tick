@@ -20,6 +20,9 @@ func deribitTradeChannel(symbol string) string {
 	return "trades." + symbol + ".100ms"
 }
 
+// ParseTradeMessage orders each batch by trade_seq, skips recently seen
+// sequences and updates the highest sequence per instrument. An unseen older
+// sequence can still be returned with IsSequential false.
 func (d *Deribit) ParseTradeMessage(data []byte, receivedAt time.Time) ([]quanttick.TradeEvent, error) {
 	parsed, err := d.parseTradeMessage(data, receivedAt)
 	if err != nil {
@@ -121,6 +124,9 @@ func parseDeribitTrade(rawTrade deribitTrade, receivedAt time.Time) (deribitPars
 		TickRule:    tickRule,
 	}
 	if !deribitAmountIsBase(rawTrade.InstrumentName) {
+		if price.IsZero() {
+			return deribitParsedTrade{}, fmt.Errorf("deribit inverse trade %s #%d has zero price", rawTrade.InstrumentName, rawTrade.TradeSequence)
+		}
 		volume := amount
 		input.Volume = &volume
 		input.Notional = amount.Div(price)

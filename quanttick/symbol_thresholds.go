@@ -10,6 +10,9 @@ type SymbolThresholds struct {
 	Thresholds map[string]Decimal
 }
 
+// ParseSymbolThresholds accepts SYMBOL and SYMBOL=THRESHOLD entries. It keeps
+// symbols in input order and keys explicit overrides by [ExchangeSymbolKey].
+// Use the same exchange and symbol spelling as the emitted trades.
 func ParseSymbolThresholds(exchange string, values []string) (SymbolThresholds, error) {
 	config := SymbolThresholds{
 		Symbols:    make([]string, 0, len(values)),

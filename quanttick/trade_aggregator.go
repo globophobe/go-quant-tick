@@ -2,8 +2,10 @@ package quanttick
 
 import "fmt"
 
-// TradeAggregator aggregates sequential trades that share exchange, symbol,
-// timestamp, nanoseconds, and tick rule.
+// TradeAggregator groups consecutive events per exchange and symbol when
+// timestamp, residual nanoseconds and tick rule match. Prices may differ.
+// A group keeps the first UID and last price and sums both quantities and ticks.
+// Add emits the previous group when a new one starts. Flush emits the last group.
 type TradeAggregator struct {
 	trades map[string][]TradeEvent
 }
