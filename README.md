@@ -98,6 +98,25 @@ Symbol lists are comma-separated. A symbol can include an optional significant t
 raw-trades,aggregated-trades,significant-trades
 ```
 
+Database collection
+-------------------
+
+The database publisher merges individual exchange events with the retained
+minute before aggregating and filtering. A grouped trade keeps its first
+`uid` and the remaining event IDs in `additionalUids`. This lets a restarted
+collector discard a replay that begins partway through the group. The IDs
+identify source events, which can themselves contain multiple ticks. Raw
+payloads remain optional.
+
+The worker saves closed minutes on the next trade for that symbol or on a
+clock check one second after the UTC minute boundary. A late trade can
+extend a saved minute. Rows are retained for one hour.
+
+Deploy the Django reader that drops `additionalUids` before updating the
+writer so temporary IDs stay out of Parquet. No database migration is
+needed. Aggregates saved by older writers lack the extra IDs, so exact
+replay detection for those groups is limited during the retention window.
+
 
 Example scripts
 ---------------

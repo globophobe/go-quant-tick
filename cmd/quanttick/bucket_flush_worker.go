@@ -12,6 +12,8 @@ type bucketFlushBeforeer interface {
 	FlushBefore(context.Context, string, string, time.Time) (int, error)
 }
 
+const minuteFlushGrace = time.Second
+
 type bucketFlushRequest struct {
 	exchange  string
 	symbol    string
@@ -36,6 +38,7 @@ type bucketFlushWorker struct {
 	mu        sync.Mutex
 	pending   map[bucketFlushKey]bucketFlushRequest
 	order     []bucketFlushKey
+	latest    map[bucketFlushKey]time.Time
 	accepting bool
 }
 
@@ -65,6 +68,7 @@ func newBucketFlushWorkerWithRetry(
 		cancel:    cancel,
 		retryWait: retryWait,
 		pending:   make(map[bucketFlushKey]bucketFlushRequest),
+		latest:    make(map[bucketFlushKey]time.Time),
 		accepting: true,
 	}
 	go worker.run(workerCtx)
@@ -79,24 +83,52 @@ func (w *bucketFlushWorker) Request(exchange string, symbol string, timestamp ti
 	}
 	key := bucketFlushKey{exchange: exchange, symbol: symbol}
 
-	shouldSignal := false
 	w.mu.Lock()
 	if !w.accepting {
 		w.mu.Unlock()
 		return
 	}
-	if pending, ok := w.pending[key]; !ok {
-		w.pending[key] = request
-		w.order = append(w.order, key)
-		shouldSignal = true
-	} else if request.timestamp.After(pending.timestamp) {
-		request.failures = pending.failures
-		request.notBefore = pending.notBefore
-		w.pending[key] = request
+	if request.timestamp.After(w.latest[key]) {
+		w.latest[key] = request.timestamp
 	}
+	shouldSignal := w.enqueue(request)
 	w.mu.Unlock()
 	if shouldSignal {
 		w.signal()
+	}
+}
+
+// Called with mu held. Advancing the boundary must respect any retry delay.
+func (w *bucketFlushWorker) enqueue(request bucketFlushRequest) bool {
+	key := bucketFlushKey{exchange: request.exchange, symbol: request.symbol}
+	pending, exists := w.pending[key]
+	if !exists {
+		w.order = append(w.order, key)
+	} else {
+		if pending.timestamp.After(request.timestamp) {
+			request.timestamp = pending.timestamp
+		}
+		if pending.notBefore.After(request.notBefore) {
+			request.notBefore = pending.notBefore
+		}
+		request.failures = max(request.failures, pending.failures)
+	}
+	w.pending[key] = request
+	return !exists
+}
+
+// The database buffer already holds each input, including the last trade of
+// a quiet symbol. Queue it once when its minute closes and reuse normal retries.
+func (w *bucketFlushWorker) closeMinutes(boundary time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for key, latest := range w.latest {
+		if latest.Before(boundary) {
+			w.enqueue(bucketFlushRequest{
+				exchange: key.exchange, symbol: key.symbol, timestamp: boundary,
+			})
+			delete(w.latest, key)
+		}
 	}
 }
 
@@ -110,11 +142,27 @@ func (w *bucketFlushWorker) Close() {
 
 func (w *bucketFlushWorker) run(ctx context.Context) {
 	defer close(w.done)
+	nextClose := time.Now().UTC().Truncate(time.Minute).Add(time.Minute + minuteFlushGrace)
+	timer := time.NewTimer(time.Until(nextClose))
+	defer timer.Stop()
 	for {
-		request, delay, ok := w.take(time.Now())
+		now := time.Now().UTC()
+		if !now.Before(nextClose) {
+			boundary := now.Truncate(time.Minute)
+			w.closeMinutes(boundary)
+			nextClose = boundary.Add(time.Minute + minuteFlushGrace)
+		}
+		request, delay, ok := w.take(now)
 		if !ok {
-			if !w.waitForWork(ctx, delay) {
+			if remaining := nextClose.Sub(now); delay == 0 || remaining < delay {
+				delay = remaining
+			}
+			timer.Reset(delay)
+			select {
+			case <-ctx.Done():
 				return
+			case <-w.wake:
+			case <-timer.C:
 			}
 			continue
 		}
@@ -176,54 +224,17 @@ func (w *bucketFlushWorker) take(now time.Time) (bucketFlushRequest, time.Durati
 }
 
 func (w *bucketFlushWorker) requeue(request bucketFlushRequest) {
-	key := bucketFlushKey{exchange: request.exchange, symbol: request.symbol}
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.accepting {
-		if pending, ok := w.pending[key]; !ok {
-			w.pending[key] = request
-			w.order = append(w.order, key)
-		} else {
-			if request.timestamp.After(pending.timestamp) {
-				pending.timestamp = request.timestamp
-			}
-			if request.failures > pending.failures {
-				pending.failures = request.failures
-			}
-			if request.notBefore.After(pending.notBefore) {
-				pending.notBefore = request.notBefore
-			}
-			w.pending[key] = pending
-		}
+		w.enqueue(request)
 	}
-	w.mu.Unlock()
 }
 
 func (w *bucketFlushWorker) signal() {
 	select {
 	case w.wake <- struct{}{}:
 	default:
-	}
-}
-
-func (w *bucketFlushWorker) waitForWork(ctx context.Context, delay time.Duration) bool {
-	if delay <= 0 {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-w.wake:
-			return true
-		}
-	}
-
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-w.wake:
-		return true
-	case <-timer.C:
-		return true
 	}
 }
 
