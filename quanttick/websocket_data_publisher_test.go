@@ -4,11 +4,71 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
+
+func TestDatabasePipelineRestartsInsideSavedAggregate(t *testing.T) {
+	for _, exchange := range []string{"hyperliquid", "coinbase", "binance-futures"} {
+		for _, raw := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/raw=%t", exchange, raw), func(t *testing.T) {
+				ctx := t.Context()
+				db := newWebSocketDataTestDB(t)
+				at := time.Now().UTC().Truncate(time.Minute).Add(-time.Minute)
+				ids := []string{"100", "101", "102"}
+				if exchange == "hyperliquid" {
+					ids = []string{"t:BTC:9", "t:BTC:2", "t:BTC:5"}
+				}
+				ticks := []int{1, 1, 1}
+				if exchange == "binance-futures" {
+					ticks = []int{5, 7, 11}
+				}
+
+				// The restart replays the second fill and adds a third at the
+				// same timestamp. A further replay must remember both IDs.
+				for _, session := range [][]int{{0, 1}, {1, 2}, {1, 2}} {
+					buffer := NewWebSocketDataBuffer(NewWebSocketDataStore(db), WebSocketDataBufferConfig{})
+					config := TradePipelineConfig{AggregatedPublisher: buffer.AggregatedPublisher()}
+					if raw {
+						config.RawPublisher = buffer.RawPublisher()
+					}
+					pipeline := NewTradePipeline(config)
+					for _, i := range session {
+						trade := testTrade(ids[i], at, withExchange(exchange), withPrice(fmt.Sprint(100+i)))
+						trade.Ticks = ticks[i]
+						if err := pipeline.Handle(ctx, trade); err != nil {
+							t.Fatal(err)
+						}
+					}
+					// The clock can close the bucket before the next trade.
+					if n, err := buffer.FlushBefore(ctx, exchange, "BTCUSD", at.Add(time.Minute)); err != nil || n != 1 {
+						t.Fatalf("flushed %d buckets: %v", n, err)
+					}
+				}
+				row := getWebSocketDataTestRow(t, db)
+				if raw {
+					assertTradeUIDs(t, row.rawTrades, ids)
+				} else if len(row.rawTrades) != 0 {
+					t.Fatal("raw storage disabled")
+				}
+				assertTradeUIDs(t, row.aggregatedTrades, ids[:1])
+				assertSignificantTradeUIDs(t, row.filteredTrades, ids[:1])
+				aggregate, filtered := row.aggregatedTrades[0], row.filteredTrades[0]
+				want := ticks[0] + ticks[1] + ticks[2]
+				if aggregate.Ticks != want || filtered.TotalTicks != want {
+					t.Fatalf("aggregate and filtered ticks = %d and %d, want %d", aggregate.Ticks, filtered.TotalTicks, want)
+				}
+				assertDecimal(t, aggregate.Price, "102")
+				assertDecimal(t, aggregate.Notional, "3")
+				assertDecimal(t, aggregate.Volume, "303")
+				assertDecimal(t, filtered.TotalVolume, "303")
+			})
+		}
+	}
+}
 
 func TestWebSocketDataBufferFlushesPreviousMinuteOnLaterTradeEvent(t *testing.T) {
 	db := newWebSocketDataTestDB(t)

@@ -33,6 +33,7 @@ type TradePipeline struct {
 	AggregatedPublisher  Publisher[TradeEvent]
 	SignificantPublisher Publisher[SignificantTrade]
 
+	databaseBuffer        *WebSocketDataBuffer
 	tradeAggregator       *TradeAggregator
 	significantAggregator *SignificantTradeAggregator
 }
@@ -53,6 +54,14 @@ func NewTradePipeline(config TradePipelineConfig) *TradePipeline {
 		SignificantPublisher: config.SignificantPublisher,
 	}
 
+	// The database aggregates after merging with the saved minute. Sending
+	// an already grouped trade here would hide replays of part of that group.
+	if db, ok := config.AggregatedPublisher.(websocketDataTradePublisher); ok &&
+		config.SignificantPublisher == nil &&
+		(config.RawPublisher == nil || config.RawPublisher == db.buffer.RawPublisher()) {
+		pipeline.databaseBuffer = db.buffer
+		return pipeline
+	}
 	if config.AggregatedPublisher != nil || config.SignificantPublisher != nil {
 		pipeline.tradeAggregator = NewTradeAggregator()
 	}
@@ -68,6 +77,9 @@ func NewTradePipeline(config TradePipelineConfig) *TradePipeline {
 }
 
 func (p *TradePipeline) Handle(ctx context.Context, trade TradeEvent) error {
+	if p.databaseBuffer != nil {
+		return p.databaseBuffer.publish(ctx, trade, p.RawPublisher != nil, true)
+	}
 	if p.RawPublisher != nil {
 		if err := p.RawPublisher.Publish(ctx, trade); err != nil {
 			return fmt.Errorf("publish raw trade: %w", err)

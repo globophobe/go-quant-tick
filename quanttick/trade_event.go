@@ -24,6 +24,9 @@ type TradeEvent struct {
 	Ticks        int       `json:"ticks"`
 	IsSequential bool      `json:"isSequential"`
 	ReceivedAt   time.Time `json:"-"`
+	// Stored aggregates keep the other source IDs for restart deduplication.
+	// One source event may itself represent several venue ticks.
+	AdditionalUIDs []string `json:"additionalUids,omitempty"`
 }
 
 func (t TradeEvent) ExchangeSymbol() (string, string) {
