@@ -121,6 +121,9 @@ func parseDeribitTrade(rawTrade deribitTrade, receivedAt time.Time) (deribitPars
 		TickRule:    tickRule,
 	}
 	if !deribitAmountIsBase(rawTrade.InstrumentName) {
+		if price.IsZero() {
+			return deribitParsedTrade{}, fmt.Errorf("deribit inverse trade %s #%d has zero price", rawTrade.InstrumentName, rawTrade.TradeSequence)
+		}
 		volume := amount
 		input.Volume = &volume
 		input.Notional = amount.Div(price)

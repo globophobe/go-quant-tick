@@ -88,6 +88,22 @@ func TestDeribitParsesInverseSpotAndOptionTrades(t *testing.T) {
 	}
 }
 
+func TestDeribitZeroInversePriceDoesNotAdvanceSequence(t *testing.T) {
+	exchange := NewDeribit([]string{"BTC-PERPETUAL"})
+	message := func(price string) []byte {
+		return []byte(fmt.Sprintf(`{"method":"subscription","params":{"channel":"trades.BTC-PERPETUAL.100ms","data":[
+			{"trade_seq":100,"timestamp":1785110400000,"price":%s,"amount":100,"direction":"buy","instrument_name":"BTC-PERPETUAL"}
+		]}}`, price))
+	}
+	if _, err := exchange.ParseTradeMessage(message("0"), time.Now()); err == nil {
+		t.Fatal("expected a zero inverse price to fail decoding")
+	}
+	trades, err := exchange.ParseTradeMessage(message("50000"), time.Now())
+	if err != nil || len(trades) != 1 || !trades[0].Notional.Equal(quanttick.MustDecimal("0.002")) {
+		t.Fatalf("corrected trade = %v, error = %v", trades, err)
+	}
+}
+
 func TestDeribitRejectsUnexpectedChannelsAndSequenceGapsInRecovery(t *testing.T) {
 	exchange := NewDeribit([]string{"BTC-PERPETUAL"})
 	if _, err := exchange.ParseTradeMessage(
